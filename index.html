@@ -1,0 +1,436 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>知了笔记 · 把刷到的知识变成单词书</title>
+<style>
+  :root {
+    --green: #2e7d5b;
+    --green-light: #e6f3ed;
+    --ink: #2b2b2b;
+    --gray: #8a8a8a;
+    --line: #e8e4dc;
+    --paper: #faf8f4;
+    --card: #ffffff;
+    --accent: #e8a33d;
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--paper);
+    color: var(--ink);
+    line-height: 1.7;
+  }
+  .app { max-width: 860px; margin: 0 auto; padding: 24px 16px 80px; }
+
+  header { display: flex; align-items: baseline; gap: 12px; margin-bottom: 8px; }
+  header h1 { font-size: 26px; color: var(--green); }
+  header .slogan { color: var(--gray); font-size: 14px; }
+
+  nav { display: flex; gap: 8px; margin: 20px 0; border-bottom: 2px solid var(--line); }
+  nav button {
+    border: none; background: none; padding: 10px 18px; font-size: 15px;
+    cursor: pointer; color: var(--gray); border-bottom: 3px solid transparent;
+    margin-bottom: -2px;
+  }
+  nav button.active { color: var(--green); border-bottom-color: var(--green); font-weight: 600; }
+
+  .view { display: none; }
+  .view.active { display: block; }
+
+  textarea {
+    width: 100%; min-height: 180px; padding: 14px; font-size: 15px;
+    border: 1px solid var(--line); border-radius: 10px; background: var(--card);
+    resize: vertical; font-family: inherit; line-height: 1.7;
+  }
+  textarea:focus, input:focus { outline: 2px solid var(--green); border-color: transparent; }
+  .hint { color: var(--gray); font-size: 13px; margin: 8px 0 16px; }
+
+  .btn {
+    background: var(--green); color: #fff; border: none; padding: 12px 28px;
+    font-size: 15px; border-radius: 10px; cursor: pointer;
+  }
+  .btn:disabled { background: #a9c7ba; cursor: not-allowed; }
+  .btn-ghost {
+    background: none; border: 1px solid var(--line); color: var(--gray);
+    padding: 8px 16px; font-size: 13px; border-radius: 8px; cursor: pointer;
+  }
+
+  .status { margin-top: 14px; font-size: 14px; color: var(--green); min-height: 22px; }
+  .status.err { color: #c0392b; }
+
+  .chapter { margin-bottom: 28px; }
+  .chapter h2 {
+    font-size: 17px; color: var(--green); padding: 6px 0;
+    border-bottom: 1px dashed var(--line); margin-bottom: 12px;
+  }
+  .chapter h2 .count { font-size: 13px; color: var(--gray); font-weight: normal; margin-left: 8px; }
+
+  .term-card {
+    background: var(--card); border: 1px solid var(--line); border-radius: 12px;
+    padding: 14px 16px; margin-bottom: 10px; cursor: pointer;
+  }
+  .term-card .term-head { display: flex; align-items: center; gap: 10px; }
+  .term-card .term-name { font-weight: 700; font-size: 16px; }
+  .term-card .term-def { color: var(--gray); font-size: 14px; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .term-card .badge {
+    background: var(--green-light); color: var(--green); font-size: 12px;
+    padding: 1px 8px; border-radius: 20px; white-space: nowrap;
+  }
+  .term-card .detail { display: none; margin-top: 12px; border-top: 1px dashed var(--line); padding-top: 12px; font-size: 14px; }
+  .term-card.open .detail { display: block; }
+  .term-card.open .term-def { white-space: normal; }
+  .detail p { margin-bottom: 8px; }
+  .detail .label { color: var(--accent); font-weight: 600; margin-right: 6px; }
+
+  .toc { background: var(--green-light); border-radius: 12px; padding: 14px 18px; margin-bottom: 24px; font-size: 14px; }
+  .toc a { color: var(--green); text-decoration: none; margin-right: 16px; cursor: pointer; }
+
+  .note-item { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+  .note-item .note-meta { font-size: 13px; color: var(--gray); margin-bottom: 8px; display: flex; justify-content: space-between; }
+  .note-item h3 { font-size: 15px; color: var(--green); margin: 8px 0 4px; }
+  .note-item ul { padding-left: 20px; font-size: 14px; }
+  .note-item .del { color: #c0392b; cursor: pointer; font-size: 13px; background: none; border: none; }
+  .analogy-intro { font-size: 14px; margin-bottom: 6px; }
+  .script-box {
+    background: var(--green-light); border-left: 3px solid var(--green);
+    padding: 10px 14px; border-radius: 8px; font-size: 14px; line-height: 1.8;
+  }
+
+  .settings-row { margin-bottom: 18px; }
+  .settings-row label { display: block; font-weight: 600; margin-bottom: 6px; font-size: 14px; }
+  .settings-row input {
+    width: 100%; padding: 10px 12px; border: 1px solid var(--line);
+    border-radius: 8px; font-size: 14px; background: var(--card);
+  }
+  .settings-note { font-size: 13px; color: var(--gray); background: var(--green-light); border-radius: 8px; padding: 10px 14px; margin-top: 6px; }
+
+  .empty { text-align: center; color: var(--gray); padding: 50px 0; font-size: 14px; }
+  .search-box { width: 100%; padding: 10px 14px; border: 1px solid var(--line); border-radius: 10px; font-size: 14px; margin-bottom: 18px; background: var(--card); }
+  footer { margin-top: 40px; text-align: center; font-size: 12px; color: var(--gray); }
+  footer a { color: var(--gray); }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <h1>🌿 知了笔记</h1>
+    <span class="slogan">把刷到的知识，变成一本会长大的单词书</span>
+  </header>
+
+  <nav>
+    <button data-view="add" class="active">＋ 添加笔记</button>
+    <button data-view="book">📖 单词书</button>
+    <button data-view="notes">📝 笔记</button>
+    <button data-view="settings">⚙️ 设置</button>
+  </nav>
+
+  <!-- 添加笔记 -->
+  <section id="view-add" class="view active">
+    <textarea id="input-text" placeholder="把学到的内容粘贴到这里……&#10;&#10;比如：在豆包里解析完一条小红书视频后，复制它返回的文字，粘贴进来。&#10;知了会自动帮你：提取生词卡、总结要点、讲解案例、归入知识模块。"></textarea>
+    <p class="hint">💡 本产品不直接解析视频链接：先用豆包等工具把视频转成文字，再粘贴到这里。知了负责让这些知识留下来。</p>
+    <button class="btn" id="btn-analyze">🪄 交给知了整理</button>
+    <div class="status" id="status"></div>
+  </section>
+
+  <!-- 单词书 -->
+  <section id="view-book" class="view">
+    <input type="text" class="search-box" id="search" placeholder="🔍 搜索术语，比如：GTM">
+    <div class="toc" id="toc"></div>
+    <div id="book-body"></div>
+  </section>
+
+  <!-- 笔记时间线 -->
+  <section id="view-notes" class="view">
+    <div id="notes-body"></div>
+  </section>
+
+  <!-- 设置 -->
+  <section id="view-settings" class="view">
+    <div class="settings-row">
+      <label>智谱 API Key</label>
+      <input type="password" id="api-key" placeholder="粘贴你的智谱 API Key">
+      <div class="settings-note">
+        🔒 Key 只保存在你自己浏览器的本地存储中，不会上传到任何服务器，也不会出现在代码仓库里。
+        没有 Key？去 <a href="https://open.bigmodel.cn" target="_blank">智谱开放平台</a> 免费注册一个（GLM-4.5-Flash 模型免费）。
+      </div>
+    </div>
+    <button class="btn" id="btn-save-key">保存</button>
+    <div class="status" id="settings-status"></div>
+    <hr style="border:none;border-top:1px dashed var(--line);margin:28px 0">
+    <div class="settings-row">
+      <label>数据备份</label>
+      <button class="btn-ghost" id="btn-export">📤 导出全部笔记（JSON）</button>
+      <button class="btn-ghost" id="btn-import">📥 导入备份</button>
+      <input type="file" id="import-file" accept=".json" style="display:none">
+      <div class="settings-note">⚠️ 笔记保存在浏览器本地，清除浏览器数据会导致丢失，建议定期导出备份。</div>
+    </div>
+  </section>
+
+  <footer>知了笔记 V1 · 互联网求职版 · <a href="https://github.com/Serene-CC/zhiliao-notes" target="_blank">GitHub</a></footer>
+</div>
+
+<script>
+const STORE_KEY = 'zhiliao_data';
+const KEY_KEY = 'zhiliao_api_key';
+
+let data = load();
+
+function load() {
+  try {
+    const raw = localStorage.getItem(STORE_KEY);
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (Array.isArray(d.notes)) return d;
+    }
+  } catch (e) { /* 数据损坏则重置 */ }
+  return { notes: [] };
+}
+function save() { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
+
+/* ---------- 视图切换 ---------- */
+document.querySelectorAll('nav button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('nav button').forEach(b => b.classList.remove('active'));
+    document.querySelectorAll('.view').forEach(v => v.classList.remove('active'));
+    btn.classList.add('active');
+    document.getElementById('view-' + btn.dataset.view).classList.add('active');
+    if (btn.dataset.view === 'book') renderBook();
+    if (btn.dataset.view === 'notes') renderNotes();
+  });
+});
+
+/* ---------- AI 调用 ---------- */
+const PROMPT = `你是"知了笔记"的知识整理助手，服务对象是互联网求职新人（完全不懂技术）。请把用户粘贴的学习内容整理成结构化笔记。
+
+【最重要的原则：统一类比】
+先为整段内容构思"一个"贯穿全文的生活化类比场景（如：网红餐厅、菜市场、旅行团、班级、快递站），把内容中的核心概念全部映射成这个场景里的角色或环节。不要每个概念各打各的比方——一个好场景能把所有概念挂在同一面墙上，才记得住。
+如果内容只是多个互不相关概念的合集，不必强行统一，选其中最核心的概念做类比，mappings 少一些没关系。
+
+【输出格式】严格只输出 JSON（不要 markdown 代码块，不要任何其他文字）：
+{
+  "module": "知识模块，从中选最合适的一个，都不合适可自拟（不超过6个字）：求职流程、简历面试、产品方法论、运营增长、数据指标、行业黑话、职场认知、AI应用",
+  "keyPoints": ["核心要点，3到5条，每条一句话"],
+  "analogy": {
+    "theme": "类比场景名，如：网红餐厅",
+    "intro": "用这个场景概括整段内容的核心逻辑，2-3句，让没接触过互联网的人也能听懂",
+    "mappings": [{"concept": "内容中的原概念", "role": "场景中对应的角色或环节", "explain": "这个对应关系的通俗解释，1-2句"}]
+  },
+  "interviewScript": "面试官问到这个话题时可直接背的第一人称话术：用上面的类比场景来讲，通俗、有条理（先…再…然后…最后…），最后一句点出这样做的价值，4-6句",
+  "tips": ["给求职新人的可操作行动建议，1-3条，每条具体到能直接去做"],
+  "cases": [{"case": "内容中提到的具体案例（一句话概括）", "lesson": "这个案例说明了什么道理"}],
+  "terms": [{"term": "专业术语（保留英文缩写原样）", "definition": "一句话准确定义", "plain": "大白话讲解，优先复用上面的统一类比场景，2-3句", "scene": "求职或工作中什么场景会用到它，1句"}]
+}
+
+【高质量范例】（学习它的水准和结构，内容勿照抄）
+输入主题是"可靠的Agent工作流"，涉及生产者、消息中间件、消费者、结果后端四个概念。高质量的做法是用"网红餐厅"一个场景装下全部四个概念：服务员（生产者）只接单不做菜；订单墙（消息中间件）把所有订单贴在墙上永不丢单；厨师（消费者）从墙上拿单做菜，一个厨师请假了其他人能接他的单，忙时还能加厨师；取餐叫号器（结果后端）让客人随时查"我的菜好了没"。
+对应的面试话术："我觉得可以用网红餐厅的逻辑来设计：先有服务员，只负责接需求、记清楚任务，不直接干活；再弄一个订单墙，把所有任务存起来，永远不丢单；然后是厨师团队，从订单墙拿单干活，一个人请假了其他人能接，任务多了还能加人；最后有取餐叫号器，随时能查任务进度。这样就算出问题也不会丢任务、不会重复做，还能随时知道进度。"
+对应的行动建议示范："面试时别背'分布式队列''幂等性'这种技术词，就说'订单墙''同一个菜不会做两遍'，反而显得你能把复杂问题讲清楚。"
+
+【要求】terms 提取内容中所有值得记住的专业术语、黑话、缩写；cases 没有案例就给空数组；不要编造内容里不存在的信息。`;
+
+async function analyze(text) {
+  const key = localStorage.getItem(KEY_KEY);
+  if (!key) throw new Error('NO_KEY');
+  const resp = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
+    body: JSON.stringify({
+      model: 'glm-4.5-flash',
+      messages: [
+        { role: 'system', content: PROMPT },
+        { role: 'user', content: text }
+      ],
+      temperature: 0.3,
+      thinking: { type: 'disabled' }
+    })
+  });
+  if (!resp.ok) {
+    const errText = await resp.text();
+    throw new Error('API_ERROR:' + resp.status + ':' + errText.slice(0, 200));
+  }
+  const json = await resp.json();
+  let content = json.choices[0].message.content.trim();
+  content = content.replace(/^```json\s*/i, '').replace(/^```\s*/, '').replace(/```$/, '').trim();
+  const start = content.indexOf('{');
+  const end = content.lastIndexOf('}');
+  if (start === -1 || end === -1) throw new Error('PARSE_ERROR');
+  return JSON.parse(content.slice(start, end + 1));
+}
+
+const btnAnalyze = document.getElementById('btn-analyze');
+const statusEl = document.getElementById('status');
+
+btnAnalyze.addEventListener('click', async () => {
+  const text = document.getElementById('input-text').value.trim();
+  statusEl.className = 'status';
+  if (!text) { statusEl.textContent = '先粘贴一段内容进来吧～'; return; }
+  if (text.length < 20) { statusEl.textContent = '内容太短啦，多贴一点知了才能整理出东西。'; return; }
+  if (!localStorage.getItem(KEY_KEY)) {
+    statusEl.className = 'status err';
+    statusEl.textContent = '还没有配置 API Key，去「⚙️ 设置」里粘贴一下（免费申请，只需一次）。';
+    return;
+  }
+  btnAnalyze.disabled = true;
+  statusEl.textContent = '🦗 知了整理中……大约需要 10-30 秒';
+  try {
+    const result = await analyze(text);
+    const note = {
+      id: Date.now(),
+      time: new Date().toLocaleString('zh-CN'),
+      module: result.module || '未分类',
+      keyPoints: Array.isArray(result.keyPoints) ? result.keyPoints : [],
+      analogy: result.analogy && result.analogy.intro ? result.analogy : null,
+      interviewScript: typeof result.interviewScript === 'string' ? result.interviewScript : '',
+      tips: Array.isArray(result.tips) ? result.tips : [],
+      cases: Array.isArray(result.cases) ? result.cases : [],
+      terms: Array.isArray(result.terms) ? result.terms : [],
+      excerpt: text.slice(0, 80)
+    };
+    data.notes.unshift(note);
+    save();
+    statusEl.textContent = `✅ 整理完成！新增 ${note.terms.length} 张生词卡，已归入「${note.module}」。去「📖 单词书」看看吧。`;
+    document.getElementById('input-text').value = '';
+  } catch (e) {
+    statusEl.className = 'status err';
+    if (e.message === 'NO_KEY') statusEl.textContent = '请先在「⚙️ 设置」里配置 API Key。';
+    else if (e.message.startsWith('API_ERROR:401')) statusEl.textContent = 'API Key 无效，请到「⚙️ 设置」检查一下。';
+    else if (e.message.startsWith('API_ERROR:429')) statusEl.textContent = '请求太频繁，稍等一分钟再试。';
+    else if (e.message === 'PARSE_ERROR' || e instanceof SyntaxError) statusEl.textContent = 'AI 返回的格式有点问题，请再点一次试试。';
+    else if (e instanceof TypeError) statusEl.textContent = '网络连接失败，请检查网络后重试。';
+    else statusEl.textContent = '出错了：' + e.message;
+  } finally {
+    btnAnalyze.disabled = false;
+  }
+});
+
+/* ---------- 单词书：合并同名术语、按模块分章 ---------- */
+function mergedTerms() {
+  const map = new Map();
+  for (const note of data.notes) {
+    for (const t of note.terms) {
+      const k = (t.term || '').trim().toLowerCase();
+      if (!k) continue;
+      if (map.has(k)) {
+        map.get(k).count++;
+      } else {
+        map.set(k, { ...t, module: note.module, count: 1 });
+      }
+    }
+  }
+  return [...map.values()];
+}
+
+function renderBook() {
+  const kw = document.getElementById('search').value.trim().toLowerCase();
+  let terms = mergedTerms();
+  if (kw) terms = terms.filter(t => t.term.toLowerCase().includes(kw) || (t.definition || '').toLowerCase().includes(kw));
+
+  const body = document.getElementById('book-body');
+  const toc = document.getElementById('toc');
+  if (!terms.length) {
+    toc.innerHTML = '';
+    body.innerHTML = `<div class="empty">${kw ? '没有找到相关术语' : '单词书还是空的<br>去「＋ 添加笔记」粘贴第一条内容，知了帮你开始记录 🌱'}</div>`;
+    return;
+  }
+  const byModule = {};
+  for (const t of terms) (byModule[t.module || '未分类'] ??= []).push(t);
+
+  toc.innerHTML = '📑 目录：' + Object.keys(byModule).map(m =>
+    `<a onclick="document.getElementById('ch-${m}').scrollIntoView({behavior:'smooth'})">${m}（${byModule[m].length}）</a>`).join('');
+
+  body.innerHTML = Object.entries(byModule).map(([mod, list]) => `
+    <div class="chapter" id="ch-${mod}">
+      <h2>${mod}<span class="count">${list.length} 张生词卡</span></h2>
+      ${list.sort((a, b) => b.count - a.count).map(t => `
+        <div class="term-card" onclick="this.classList.toggle('open')">
+          <div class="term-head">
+            <span class="term-name">${esc(t.term)}</span>
+            <span class="term-def">${esc(t.definition || '')}</span>
+            ${t.count > 1 ? `<span class="badge">出现 ${t.count} 次</span>` : ''}
+          </div>
+          <div class="detail">
+            <p><span class="label">🍵 大白话</span>${esc(t.plain || '暂无')}</p>
+            <p><span class="label">💼 什么时候用</span>${esc(t.scene || '暂无')}</p>
+          </div>
+        </div>`).join('')}
+    </div>`).join('');
+}
+document.getElementById('search').addEventListener('input', renderBook);
+
+/* ---------- 笔记时间线 ---------- */
+function renderNotes() {
+  const body = document.getElementById('notes-body');
+  if (!data.notes.length) {
+    body.innerHTML = '<div class="empty">还没有笔记，去「＋ 添加笔记」开始吧 🌱</div>';
+    return;
+  }
+  body.innerHTML = data.notes.map(n => `
+    <div class="note-item">
+      <div class="note-meta">
+        <span>${n.time} · 📂 ${esc(n.module)}</span>
+        <button class="del" onclick="delNote(${n.id})">删除</button>
+      </div>
+      <h3>要点</h3>
+      <ul>${n.keyPoints.map(p => `<li>${esc(p)}</li>`).join('') || '<li>无</li>'}</ul>
+      ${n.analogy ? `
+        <h3>🍜 一个比喻讲明白${n.analogy.theme ? '：' + esc(n.analogy.theme) : ''}</h3>
+        <p class="analogy-intro">${esc(n.analogy.intro)}</p>
+        ${(n.analogy.mappings || []).length ? `<ul>${n.analogy.mappings.map(m =>
+          `<li><b>${esc(m.role)}</b> ＝ ${esc(m.concept)}：${esc(m.explain)}</li>`).join('')}</ul>` : ''}` : ''}
+      ${n.interviewScript ? `<h3>🎤 面试可以这么说</h3><div class="script-box">"${esc(n.interviewScript)}"</div>` : ''}
+      ${(n.tips || []).length ? `<h3>🧰 行动建议</h3><ul>${n.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+      ${n.cases.length ? `<h3>案例</h3><ul>${n.cases.map(c => `<li>${esc(c.case)} —— ${esc(c.lesson)}</li>`).join('')}</ul>` : ''}
+      ${n.terms.length ? `<h3>本条生词</h3><ul>${n.terms.map(t => `<li><b>${esc(t.term)}</b>：${esc(t.definition)}</li>`).join('')}</ul>` : ''}
+    </div>`).join('');
+}
+function delNote(id) {
+  if (!confirm('删除这条笔记？它包含的生词卡也会一并移除。')) return;
+  data.notes = data.notes.filter(n => n.id !== id);
+  save();
+  renderNotes();
+}
+
+/* ---------- 设置 ---------- */
+const keyInput = document.getElementById('api-key');
+keyInput.value = localStorage.getItem(KEY_KEY) || '';
+document.getElementById('btn-save-key').addEventListener('click', () => {
+  const v = keyInput.value.trim();
+  const st = document.getElementById('settings-status');
+  if (!v) { st.className = 'status err'; st.textContent = 'Key 不能为空。'; return; }
+  localStorage.setItem(KEY_KEY, v);
+  st.className = 'status'; st.textContent = '✅ 已保存在本地浏览器。';
+});
+
+document.getElementById('btn-export').addEventListener('click', () => {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `zhiliao-backup-${new Date().toISOString().slice(0, 10)}.json`;
+  a.click();
+});
+document.getElementById('btn-import').addEventListener('click', () => document.getElementById('import-file').click());
+document.getElementById('import-file').addEventListener('change', e => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const reader = new FileReader();
+  reader.onload = () => {
+    try {
+      const d = JSON.parse(reader.result);
+      if (!Array.isArray(d.notes)) throw new Error();
+      data = d;
+      save();
+      alert('✅ 导入成功，共 ' + data.notes.length + ' 条笔记。');
+    } catch { alert('❌ 文件格式不对，请选择知了导出的备份文件。'); }
+  };
+  reader.readAsText(file);
+});
+
+/* ---------- 工具 ---------- */
+function esc(s) {
+  return String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+}
+</script>
+</body>
+</html>
