@@ -93,6 +93,8 @@
   .note-item ul { padding-left: 20px; font-size: 14px; }
   .note-item .del { color: #c0392b; cursor: pointer; font-size: 13px; background: none; border: none; }
   .analogy-intro { font-size: 14px; margin-bottom: 6px; }
+  .agent-log li { color: var(--gray); font-size: 13px; }
+  .card-history { color: var(--gray); font-size: 12px; }
   .script-box {
     background: var(--green-light); border-left: 3px solid var(--green);
     padding: 10px 14px; border-radius: 8px; font-size: 14px; line-height: 1.8;
@@ -168,7 +170,7 @@
     </div>
   </section>
 
-  <footer>知了笔记 V1 · 互联网求职版 · <a href="https://github.com/Serene-CC/zhiliao-notes" target="_blank">GitHub</a></footer>
+  <footer>知了笔记 V2 · 互联网求职版 · 由知识库管家 Agent 守护 · <a href="https://github.com/Serene-CC/zhiliao-notes" target="_blank">GitHub</a></footer>
 </div>
 
 <script>
@@ -182,10 +184,29 @@ function load() {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const d = JSON.parse(raw);
-      if (Array.isArray(d.notes)) return d;
+      if (Array.isArray(d.notes)) {
+        if (!Array.isArray(d.cards)) d.cards = migrateCards(d.notes);
+        return d;
+      }
     }
   } catch (e) { /* 数据损坏则重置 */ }
-  return { notes: [] };
+  return { notes: [], cards: [] };
+}
+
+/* V1 -> V2 数据迁移：把散落在笔记里的生词按同名合并成卡片库 */
+function migrateCards(notes) {
+  const nrm = s => String(s || '').toLowerCase().replace(/[\s\-_/·]/g, '');
+  const cards = [];
+  let id = 1;
+  for (const note of [...notes].reverse()) {
+    for (const t of (note.terms || [])) {
+      if (!t || !t.term) continue;
+      const hit = cards.find(c => nrm(c.term) === nrm(t.term));
+      if (hit) hit.count++;
+      else cards.push({ id: id++, term: t.term, definition: t.definition || '', plain: t.plain || '', scene: t.scene || '', module: note.module || '未分类', count: 1, aliases: [], history: [] });
+    }
+  }
+  return cards;
 }
 function save() { localStorage.setItem(STORE_KEY, JSON.stringify(data)); }
 
@@ -230,34 +251,176 @@ const PROMPT = `你是"知了笔记"的知识整理助手，服务对象是互�
 
 【要求】terms 提取内容中所有值得记住的专业术语、黑话、缩写；cases 没有案例就给空数组；不要编造内容里不存在的信息。`;
 
-async function analyze(text) {
+async function callLLM(messages, temperature = 0.3) {
   const key = localStorage.getItem(KEY_KEY);
   if (!key) throw new Error('NO_KEY');
   const resp = await fetch('https://open.bigmodel.cn/api/paas/v4/chat/completions', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
-    body: JSON.stringify({
-      model: 'glm-4.5-flash',
-      messages: [
-        { role: 'system', content: PROMPT },
-        { role: 'user', content: text }
-      ],
-      temperature: 0.3,
-      thinking: { type: 'disabled' }
-    })
+    body: JSON.stringify({ model: 'glm-4.5-flash', messages, temperature, thinking: { type: 'disabled' } })
   });
   if (!resp.ok) {
     const errText = await resp.text();
     throw new Error('API_ERROR:' + resp.status + ':' + errText.slice(0, 200));
   }
   const json = await resp.json();
-  let content = json.choices[0].message.content.trim();
+  return json.choices[0].message.content.trim();
+}
+
+function parseJSON(content) {
   content = content.replace(/^```json\s*/i, '').replace(/^```\s*/, '').replace(/```$/, '').trim();
   const start = content.indexOf('{');
   const end = content.lastIndexOf('}');
   if (start === -1 || end === -1) throw new Error('PARSE_ERROR');
   return JSON.parse(content.slice(start, end + 1));
 }
+
+async function analyze(text) {
+  return parseJSON(await callLLM([
+    { role: 'system', content: PROMPT },
+    { role: 'user', content: text }
+  ]));
+}
+
+/* ---------- 知识库管家 Agent：多步决策循环 ---------- */
+const norm = s => String(s || '').toLowerCase().replace(/[\s\-_/·]/g, '');
+
+/* 相似度评分：完全相等 1 / 包含 0.9 / 前缀重合>=2字 0.5 / 其余按双字重叠率 */
+function simScore(a, b) {
+  a = norm(a); b = norm(b);
+  if (!a || !b) return 0;
+  if (a === b) return 1;
+  if (a.includes(b) || b.includes(a)) return 0.9;
+  let p = 0;
+  while (p < Math.min(a.length, b.length) && a[p] === b[p]) p++;
+  const bigrams = s => { const set = new Set(); for (let i = 0; i < s.length - 1; i++) set.add(s.slice(i, i + 2)); return set; };
+  const A = bigrams(a), B = bigrams(b);
+  let common = 0;
+  for (const x of A) if (B.has(x)) common++;
+  const dice = (A.size + B.size) ? 2 * common / (A.size + B.size) : 0;
+  return Math.max(p >= 2 ? 0.5 : 0, dice);
+}
+
+const LIBRARIAN_PROMPT = `你是"知了笔记"的知识库管家 Agent。一批新生词卡刚被提取出来（每张有编号 index），你的职责是自主决定每张新卡如何入库，保持知识库整洁：不重复、不冲突、讲解越来越好。
+
+你可以调用以下工具。每轮只输出一个 JSON 指令（不要 markdown 代码块，不要任何其他文字），我会把工具执行结果回给你，你再决定下一步：
+
+{"action":"search_cards","query":"关键词"} —— 搜索知识库中相似的卡片（按术语名和别名匹配）
+{"action":"get_card","id":3} —— 查看某张已有卡片的完整内容
+{"action":"create_card","index":0} —— 判定第 index 张新卡是全新概念，原样入库
+{"action":"merge_card","index":0,"id":3,"reason":"为什么判定是同一概念"} —— 第 index 张新卡与已有卡片 id 是同一概念，合并（累计出现次数并记录别名）
+{"action":"update_card","id":3,"fields":{"plain":"更好的讲解"},"reason":"为什么新讲解更好"} —— 用更好的内容更新已有卡片（可更新 definition/plain/scene/module 任意字段）
+{"action":"finish","log":["一句话工作记录1","..."]} —— 全部处理完毕，提交给用户看的工作日志
+
+工作规范：
+1. 对每张新卡：先 search_cards 检查是否已有相同或近义概念（如"A/B测试"与"A/B实验"是同一概念、"消息队列"与"消息中间件"是同一概念），拿不准就 get_card 看全文再判断；
+2. 同一概念 → merge_card；若新卡的讲解明显更通俗或更准确，可在合并后再 update_card；确实是新概念 → create_card；
+3. 每张新卡必须恰好处理一次（create 或 merge），不能遗漏、不能重复处理；
+4. finish 的 log 每条一句人话，让完全不懂技术的用户明白你做了什么、为什么（合并和更新务必写明理由）。`;
+
+function execTool(cmd, newTerms, defaultModule, handled, onProgress) {
+  switch (cmd.action) {
+    case 'search_cards': {
+      onProgress(`🔍 管家搜索知识库：「${cmd.query}」`);
+      if (!norm(cmd.query)) return '失败：query 为空';
+      const hits = data.cards
+        .map(c => ({ c, score: Math.max(...[c.term, ...(c.aliases || [])].map(n => simScore(n, cmd.query))) }))
+        .filter(x => x.score >= 0.34)
+        .sort((x, y) => y.score - x.score)
+        .slice(0, 5)
+        .map(x => ({ id: x.c.id, term: x.c.term, aliases: x.c.aliases, definition: x.c.definition, module: x.c.module, count: x.c.count }));
+      return hits.length ? JSON.stringify(hits) : '未找到相似卡片';
+    }
+    case 'get_card': {
+      const c = data.cards.find(x => x.id === cmd.id);
+      return c ? JSON.stringify(c) : '失败：没有这个 id 的卡片';
+    }
+    case 'create_card': {
+      const t = newTerms[cmd.index];
+      if (!t) return '失败：没有这个 index 的新卡';
+      if (handled.has(cmd.index)) return `失败：第 ${cmd.index} 张新卡已经处理过了`;
+      onProgress(`🆕 管家新建卡片：「${t.term}」`);
+      data.cards.push({ id: nextCardId(), term: t.term, definition: t.definition || '', plain: t.plain || '', scene: t.scene || '', module: defaultModule, count: 1, aliases: [], history: [] });
+      handled.add(cmd.index);
+      return `已新建「${t.term}」`;
+    }
+    case 'merge_card': {
+      const t = newTerms[cmd.index];
+      const c = data.cards.find(x => x.id === cmd.id);
+      if (!t) return '失败：没有这个 index 的新卡';
+      if (!c) return '失败：没有这个 id 的卡片';
+      if (handled.has(cmd.index)) return `失败：第 ${cmd.index} 张新卡已经处理过了`;
+      onProgress(`🔗 管家合并：「${t.term}」→「${c.term}」`);
+      c.count++;
+      if (norm(t.term) !== norm(c.term) && !(c.aliases || []).some(a => norm(a) === norm(t.term))) (c.aliases ??= []).push(t.term);
+      handled.add(cmd.index);
+      return `已把「${t.term}」合并进「${c.term}」，该概念累计出现 ${c.count} 次`;
+    }
+    case 'update_card': {
+      const c = data.cards.find(x => x.id === cmd.id);
+      if (!c) return '失败：没有这个 id 的卡片';
+      const fields = cmd.fields || {};
+      const changed = [];
+      for (const k of ['definition', 'plain', 'scene', 'module']) {
+        if (typeof fields[k] === 'string' && fields[k].trim() && fields[k].trim() !== c[k]) {
+          (c.history ??= []).push({ field: k, old: c[k], time: new Date().toLocaleString('zh-CN'), reason: cmd.reason || '' });
+          c[k] = fields[k].trim();
+          changed.push(k);
+        }
+      }
+      if (!changed.length) return '失败：没有发生实际更新';
+      onProgress(`✏️ 管家优化了「${c.term}」的讲解`);
+      return `已更新「${c.term}」的 ${changed.join('、')}（旧内容已存入历史）`;
+    }
+    default:
+      return '失败：未知指令，请从工具列表中选择 action。';
+  }
+}
+
+async function runLibrarian(newTerms, defaultModule, handled, onProgress) {
+  const brief = data.cards.length
+    ? `知识库现有 ${data.cards.length} 张卡片，涉及模块：${[...new Set(data.cards.map(c => c.module))].join('、')}。`
+    : '知识库目前是空的。';
+  const messages = [
+    { role: 'system', content: LIBRARIAN_PROMPT },
+    { role: 'user', content: `${brief}\n本批新生词卡（默认所属模块：${defaultModule}）：\n${JSON.stringify(newTerms.map((t, i) => ({ index: i, ...t })), null, 1)}\n请开始工作。` }
+  ];
+  const logs = [];
+  for (let i = 0; i < 24; i++) {
+    const reply = await callLLM(messages, 0.2);
+    let cmd;
+    try { cmd = parseJSON(reply); }
+    catch {
+      messages.push({ role: 'assistant', content: reply }, { role: 'user', content: '你的指令不是合法 JSON，请重新输出一个 JSON 指令。' });
+      continue;
+    }
+    messages.push({ role: 'assistant', content: reply });
+    if (cmd.action === 'finish') {
+      if (Array.isArray(cmd.log)) logs.push(...cmd.log.map(String));
+      return logs;
+    }
+    const result = execTool(cmd, newTerms, defaultModule, handled, onProgress);
+    messages.push({ role: 'user', content: '工具执行结果：' + result });
+  }
+  logs.push('管家本次工作轮次达到上限，剩余卡片改用默认方式入库。');
+  return logs;
+}
+
+/* 保险丝：Agent 失败或遗漏时的兜底入库（V1 逻辑：仅同名合并） */
+function fallbackStore(terms, module) {
+  const logs = [];
+  for (const t of terms) {
+    const hit = data.cards.find(c => [c.term, ...(c.aliases || [])].some(n => norm(n) === norm(t.term)));
+    if (hit) { hit.count++; logs.push(`「${t.term}」已在库中，出现次数累计为 ${hit.count}。`); }
+    else {
+      data.cards.push({ id: nextCardId(), term: t.term, definition: t.definition || '', plain: t.plain || '', scene: t.scene || '', module, count: 1, aliases: [], history: [] });
+      logs.push(`新建卡片「${t.term}」。`);
+    }
+  }
+  return logs;
+}
+
+function nextCardId() { return data.cards.reduce((m, c) => Math.max(m, c.id), 0) + 1; }
 
 const btnAnalyze = document.getElementById('btn-analyze');
 const statusEl = document.getElementById('status');
@@ -273,9 +436,10 @@ btnAnalyze.addEventListener('click', async () => {
     return;
   }
   btnAnalyze.disabled = true;
-  statusEl.textContent = '🦗 知了整理中……大约需要 10-30 秒';
+  statusEl.textContent = '🦗 第一步：知了提取与讲解中……（约 10-30 秒）';
   try {
     const result = await analyze(text);
+    const newTerms = (Array.isArray(result.terms) ? result.terms : []).filter(t => t && t.term);
     const note = {
       id: Date.now(),
       time: new Date().toLocaleString('zh-CN'),
@@ -285,12 +449,26 @@ btnAnalyze.addEventListener('click', async () => {
       interviewScript: typeof result.interviewScript === 'string' ? result.interviewScript : '',
       tips: Array.isArray(result.tips) ? result.tips : [],
       cases: Array.isArray(result.cases) ? result.cases : [],
-      terms: Array.isArray(result.terms) ? result.terms : [],
+      terms: newTerms,
+      agentLog: [],
       excerpt: text.slice(0, 80)
     };
+    if (newTerms.length) {
+      statusEl.textContent = '🤖 第二步：管家 Agent 检查知识库并入库……（约 30-60 秒）';
+      const handled = new Set();
+      let logs = [];
+      try {
+        logs = await runLibrarian(newTerms, note.module, handled, msg => { statusEl.textContent = msg; });
+      } catch (agentErr) {
+        logs.push('管家中途遇到问题，剩余卡片已按默认方式入库。');
+      }
+      const rest = newTerms.filter((_, i) => !handled.has(i));
+      if (rest.length) logs.push(...fallbackStore(rest, note.module));
+      note.agentLog = logs;
+    }
     data.notes.unshift(note);
     save();
-    statusEl.textContent = `✅ 整理完成！新增 ${note.terms.length} 张生词卡，已归入「${note.module}」。去「📖 单词书」看看吧。`;
+    statusEl.textContent = `✅ 完成！管家处理了 ${newTerms.length} 张新生词卡，知识库现有 ${data.cards.length} 张卡片。工作日志见「📝 笔记」。`;
     document.getElementById('input-text').value = '';
   } catch (e) {
     statusEl.className = 'status err';
@@ -305,27 +483,14 @@ btnAnalyze.addEventListener('click', async () => {
   }
 });
 
-/* ---------- 单词书：合并同名术语、按模块分章 ---------- */
-function mergedTerms() {
-  const map = new Map();
-  for (const note of data.notes) {
-    for (const t of note.terms) {
-      const k = (t.term || '').trim().toLowerCase();
-      if (!k) continue;
-      if (map.has(k)) {
-        map.get(k).count++;
-      } else {
-        map.set(k, { ...t, module: note.module, count: 1 });
-      }
-    }
-  }
-  return [...map.values()];
-}
-
+/* ---------- 单词书：直接读取管家维护的卡片库，按模块分章 ---------- */
 function renderBook() {
   const kw = document.getElementById('search').value.trim().toLowerCase();
-  let terms = mergedTerms();
-  if (kw) terms = terms.filter(t => t.term.toLowerCase().includes(kw) || (t.definition || '').toLowerCase().includes(kw));
+  let terms = data.cards;
+  if (kw) terms = terms.filter(t =>
+    t.term.toLowerCase().includes(kw) ||
+    (t.aliases || []).some(a => a.toLowerCase().includes(kw)) ||
+    (t.definition || '').toLowerCase().includes(kw));
 
   const body = document.getElementById('book-body');
   const toc = document.getElementById('toc');
@@ -353,6 +518,8 @@ function renderBook() {
           <div class="detail">
             <p><span class="label">🍵 大白话</span>${esc(t.plain || '暂无')}</p>
             <p><span class="label">💼 什么时候用</span>${esc(t.scene || '暂无')}</p>
+            ${(t.aliases || []).length ? `<p><span class="label">🔖 也叫</span>${t.aliases.map(esc).join('、')}</p>` : ''}
+            ${(t.history || []).length ? `<p class="card-history">✏️ 讲解被管家优化过 ${t.history.length} 次（最近：${esc(t.history[t.history.length - 1].reason || '内容更好')}）</p>` : ''}
           </div>
         </div>`).join('')}
     </div>`).join('');
@@ -383,10 +550,11 @@ function renderNotes() {
       ${(n.tips || []).length ? `<h3>🧰 行动建议</h3><ul>${n.tips.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
       ${n.cases.length ? `<h3>案例</h3><ul>${n.cases.map(c => `<li>${esc(c.case)} —— ${esc(c.lesson)}</li>`).join('')}</ul>` : ''}
       ${n.terms.length ? `<h3>本条生词</h3><ul>${n.terms.map(t => `<li><b>${esc(t.term)}</b>：${esc(t.definition)}</li>`).join('')}</ul>` : ''}
+      ${(n.agentLog || []).length ? `<h3>🤖 管家工作日志</h3><ul class="agent-log">${n.agentLog.map(l => `<li>${esc(l)}</li>`).join('')}</ul>` : ''}
     </div>`).join('');
 }
 function delNote(id) {
-  if (!confirm('删除这条笔记？它包含的生词卡也会一并移除。')) return;
+  if (!confirm('删除这条笔记？（已入库的生词卡会保留在单词书中）')) return;
   data.notes = data.notes.filter(n => n.id !== id);
   save();
   renderNotes();
@@ -419,6 +587,7 @@ document.getElementById('import-file').addEventListener('change', e => {
     try {
       const d = JSON.parse(reader.result);
       if (!Array.isArray(d.notes)) throw new Error();
+      if (!Array.isArray(d.cards)) d.cards = migrateCards(d.notes);
       data = d;
       save();
       alert('✅ 导入成功，共 ' + data.notes.length + ' 条笔记。');
